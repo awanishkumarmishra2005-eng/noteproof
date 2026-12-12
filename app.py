@@ -1,0 +1,109 @@
+import os
+import secrets
+import uuid
+from collections import OrderedDict
+
+from flask import Flask, jsonify, render_template, request, session
+from pypdf import PdfReader
+
+import rag
+
+app = Flask(__name__)
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+MAX_CHUNKS, MAX_USERS = 200, 30
+STORE = OrderedDict()  # user id -> chunks (kept in memory only)
+_ai = None
+
+
+def get_ai():
+    global _ai
+    _ai = _ai or rag.Gemini()
+    return _ai
+
+
+def read_pages(file):
+    return [page.extract_text() or "" for page in PdfReader(file).pages]
+
+
+def error(message, code=400):
+    return jsonify(error=message), code
+
+
+@app.get("/")
+def home():
+    return render_template("index.html")
+
+
+@app.get("/health")
+def health():
+    return jsonify(ok=True)
+
+
+@app.post("/upload")
+def upload():
+    file = request.files.get("file")
+    if not file or not file.filename.lower().endswith(".pdf"):
+        return error("Choose a PDF file.")
+    try:
+        chunks = rag.chunk_pages(read_pages(file))
+    except Exception:
+        return error("This PDF couldn't be read. It may be damaged or locked.")
+    if not chunks:
+        return error("No text found. Scanned PDFs are not supported.")
+    if len(chunks) > MAX_CHUNKS:
+        return error("This PDF is too long. Try one chapter at a time.")
+    try:
+        vectors = get_ai().embed([c["text"] for c in chunks], "RETRIEVAL_DOCUMENT")
+    except Exception:
+        app.logger.exception("embedding failed")
+        return error("The AI service failed. Check the API key or try again later.", 502)
+    for chunk, vector in zip(chunks, vectors):
+        chunk["vector"] = vector
+    user = session.setdefault("user", uuid.uuid4().hex)
+    STORE[user] = chunks
+    STORE.move_to_end(user)
+    while len(STORE) > MAX_USERS:
+        STORE.popitem(last=False)
+    return jsonify(pages=max(c["page"] for c in chunks))
+
+
+@app.post("/ask")
+def ask():
+    question = str((request.get_json(silent=True) or {}).get("question", "")).strip()
+    if not question or len(question) > 500:
+        return error("Type a question of up to 500 characters.")
+    chunks = STORE.get(session.get("user"))
+    if not chunks:
+        return error("Upload a PDF first.")
+    try:
+        return jsonify(rag.answer(question, chunks, get_ai()))
+    except Exception:
+        app.logger.exception("answer failed")
+        return error("The AI service failed. Try again in a minute.", 502)
+
+
+@app.post("/check")
+def check():
+    data = request.get_json(silent=True) or {}
+    question = str(data.get("question", "")).strip()
+    mine = str(data.get("answer", "")).strip()
+    if not question or len(question) > 500 or not mine or len(mine) > 3000:
+        return error("Type the question, then your answer (up to 3000 characters).")
+    chunks = STORE.get(session.get("user"))
+    if not chunks:
+        return error("Upload a PDF first.")
+    try:
+        return jsonify(rag.check_answer(question, mine, chunks, get_ai()))
+    except Exception:
+        app.logger.exception("check failed")
+        return error("The AI service failed. Try again in a minute.", 502)
+
+
+@app.errorhandler(413)
+def too_big(_):
+    return error("The file is over 5 MB.", 413)
+
+
+if __name__ == "__main__":
+    app.run(debug=False)

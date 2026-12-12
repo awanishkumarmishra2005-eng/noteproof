@@ -1,0 +1,5 @@
+flask>=3.0
+google-genai>=1.0
+pypdf>=5.0
+gunicorn>=22
+pytest>=8
