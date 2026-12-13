@@ -90,3 +90,24 @@ def test_check_marks_points_and_drops_fake_proof(client, monkeypatch):
 def test_check_needs_an_answer(client):
     upload(client)
     assert client.post("/check", json={"question": "Paging?", "answer": ""}).status_code == 400
+
+
+def test_youtube_summary(client, monkeypatch):
+    monkeypatch.setattr(FakeAI, "summarize_video", lambda self, url: url, raising=False)
+    good = client.post("/summarize", json={"url": "https://youtu.be/9hE5-98ZeCg?si=x"})
+    assert good.json["summary"] == "https://www.youtube.com/watch?v=9hE5-98ZeCg"
+    bad = client.post("/summarize", json={"url": "https://evil.com/watch?v=9hE5-98ZeCg"})
+    assert bad.status_code == 400
+
+
+def test_chat_uses_notes_and_video(client, monkeypatch):
+    monkeypatch.setattr(FakeAI, "generate", lambda self, prompt: prompt)
+    upload(client)
+    body = {"messages": [{"role": "user", "text": "What is paging?"}], "video": "video about frames"}
+    reply = client.post("/chat", json=body).json["reply"]
+    assert "(page 2)" in reply and "video about frames" in reply
+
+
+def test_chat_works_without_a_pdf_and_rejects_empty(client):
+    assert client.post("/chat", json={"messages": [{"role": "user", "text": "Hi"}]}).status_code == 200
+    assert client.post("/chat", json={"messages": []}).status_code == 400

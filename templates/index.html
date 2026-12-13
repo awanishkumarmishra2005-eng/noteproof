@@ -35,6 +35,18 @@ blockquote{margin:14px 0;padding:10px 14px;background:var(--sheet);border-left:6
 <textarea id="mine" rows="6" maxlength="3000"></textarea>
 <button id="check">Check my answer</button>
 </section>
+<section>
+<label for="yt">Or summarize a YouTube video (public, short works best)</label>
+<input id="yt" type="url" placeholder="https://youtu.be/…">
+<button id="sum">Summarize video</button>
+</section>
+<section>
+<h2>Doubt chat</h2>
+<div id="log" aria-live="polite"></div>
+<label for="doubt">Ask any doubt</label>
+<input id="doubt" maxlength="1500">
+<button id="talk">Send</button>
+</section>
 <p id="status" role="status"></p>
 <p id="answer"></p>
 <div id="sources"></div>
@@ -76,6 +88,28 @@ $("check").onclick = () => send($("check"), "/check",
       quote.textContent = `${label}: ${p.point} (page ${p.page}: “${p.quote}”)`; return quote;
     }));
   });
+$("sum").onclick = () => {
+  $("answer").textContent = ""; $("sources").replaceChildren();
+  send($("sum"), "/summarize",
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url: $("yt").value})},
+    d => { video = d.summary; $("answer").textContent = d.summary; });
+};
+let video = "", messages = [];
+function bubble(who, text) {
+  const line = document.createElement("blockquote");
+  line.style.whiteSpace = "pre-wrap";
+  line.textContent = `${who}: ${text}`; $("log").append(line);
+}
+$("talk").onclick = () => {
+  const text = $("doubt").value.trim();
+  if (!text) return;
+  const next = [...messages, {role: "user", text}];
+  send($("talk"), "/chat",
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages: next, video})},
+    d => { messages = [...next, {role: "tutor", text: d.reply}]; $("doubt").value = "";
+           bubble("You", text); bubble("Tutor", d.reply); });
+};
+$("doubt").onkeydown = e => { if (e.key === "Enter" && !$("talk").disabled) $("talk").click(); };
 $("q").onkeydown = e => { if (e.key === "Enter") $("ask").click(); };
 </script>
 </body>

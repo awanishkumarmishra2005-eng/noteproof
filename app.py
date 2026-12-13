@@ -100,6 +100,37 @@ def check():
         return error("The AI service failed. Try again in a minute.", 502)
 
 
+@app.post("/summarize")
+def summarize():
+    video = rag.video_id(str((request.get_json(silent=True) or {}).get("url", "")))
+    if not video:
+        return error("Paste a YouTube video link.")
+    try:
+        summary = get_ai().summarize_video(f"https://www.youtube.com/watch?v={video}")
+    except Exception:
+        app.logger.exception("summary failed")
+        return error("Couldn't summarize. Try a shorter, public video.", 502)
+    return jsonify(summary=summary)
+
+
+@app.post("/chat")
+def chat():
+    data = request.get_json(silent=True) or {}
+    try:
+        history = [{"role": "tutor" if m["role"] == "tutor" else "user",
+                    "text": str(m["text"])[:1500]} for m in data["messages"][-6:]]
+        assert history[-1]["role"] == "user" and history[-1]["text"].strip()
+    except (KeyError, TypeError, IndexError, AssertionError):
+        return error("Type your doubt first.")
+    try:
+        reply = rag.chat(history, STORE.get(session.get("user")), get_ai(),
+                         str(data.get("video", ""))[:4000])
+    except Exception:
+        app.logger.exception("chat failed")
+        return error("The AI service failed. Try again in a minute.", 502)
+    return jsonify(reply=reply)
+
+
 @app.errorhandler(413)
 def too_big(_):
     return error("The file is over 5 MB.", 413)
