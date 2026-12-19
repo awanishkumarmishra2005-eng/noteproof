@@ -26,6 +26,11 @@ def read_pages(file):
     return [page.extract_text() or "" for page in PdfReader(file).pages]
 
 
+def pick_language(data):
+    language = (data or {}).get("language")
+    return language if language in ("Hindi", "Telugu", "Bhojpuri") else ""
+
+
 def error(message, code=400):
     return jsonify(error=message), code
 
@@ -77,7 +82,7 @@ def ask():
     if not chunks:
         return error("Upload a PDF first.")
     try:
-        return jsonify(rag.answer(question, chunks, get_ai()))
+        return jsonify(rag.answer(question, chunks, get_ai(), pick_language(request.get_json(silent=True))))
     except Exception:
         app.logger.exception("answer failed")
         return error("The AI service failed. Try again in a minute.", 502)
@@ -124,7 +129,7 @@ def chat():
         return error("Type your doubt first.")
     try:
         reply = rag.chat(history, STORE.get(session.get("user")), get_ai(),
-                         str(data.get("video", ""))[:4000])
+                         str(data.get("video", ""))[:4000], pick_language(data))
     except Exception:
         app.logger.exception("chat failed")
         return error("The AI service failed. Try again in a minute.", 502)

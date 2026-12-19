@@ -16,12 +16,20 @@ button{background:var(--ink);color:var(--paper);cursor:pointer}
 button:disabled{opacity:.5}
 #answer{white-space:pre-wrap}
 blockquote{margin:14px 0;padding:10px 14px;background:var(--sheet);border-left:6px solid var(--mark)}
+.voice{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.voice select,.voice button{width:auto}.mic{width:auto;margin-top:8px}
 </style>
 </head>
 <body>
 <main>
 <h1>NoteProof</h1>
 <p>Write your exam answer and see which points from your notes you missed.</p>
+<section class="voice" aria-label="Voice tools">
+<label for="lang">Voice language</label>
+<select id="lang"><option value="en-IN" data-name="English">English</option><option value="hi-IN" data-name="Hindi">Hindi</option><option value="te-IN" data-name="Telugu">Telugu</option><option value="hi-IN" data-name="Bhojpuri">Bhojpuri (Hindi voice)</option></select>
+<label><input type="checkbox" id="auto"> Read answers aloud</label>
+<button id="stop" type="button">Stop voice</button>
+</section>
 <section>
 <label for="file">Your PDF (up to 5 MB, with selectable text)</label>
 <input id="file" type="file" accept="application/pdf">
@@ -49,6 +57,8 @@ blockquote{margin:14px 0;padding:10px 14px;background:var(--sheet);border-left:6
 </section>
 <p id="status" role="status"></p>
 <p id="answer"></p>
+<button id="readit" type="button">🔊 Read answer aloud</button>
+<button id="simple" type="button">🧠 Explain it simply (aloud)</button>
 <div id="sources"></div>
 </main>
 <script>
@@ -70,9 +80,9 @@ $("upload").onclick = () => {
        d => $("status").textContent = `Ready. Read up to page ${d.pages}.`);
 };
 $("ask").onclick = () => send($("ask"), "/ask",
-  {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({question: $("q").value})},
+  {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({question: $("q").value, language: langName()})},
   d => {
-    $("answer").textContent = d.answer;
+    $("answer").textContent = d.answer; lastAnswer = d.answer; autoSpeak(d.answer);
     $("sources").replaceChildren(...d.sources.map(s => {
       const quote = document.createElement("blockquote");
       quote.textContent = `[${s.id}] Page ${s.page}: ${s.text}`; return quote;
@@ -92,9 +102,41 @@ $("sum").onclick = () => {
   $("answer").textContent = ""; $("sources").replaceChildren();
   send($("sum"), "/summarize",
     {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url: $("yt").value})},
-    d => { video = d.summary; $("answer").textContent = d.summary; });
+    d => { video = d.summary; $("answer").textContent = d.summary; lastAnswer = d.summary; });
 };
-let video = "", messages = [];
+let video = "", messages = [], lastAnswer = "";
+const langName = () => $("lang").selectedOptions[0].dataset.name;
+function speak(text) {
+  if (!("speechSynthesis" in window)) { $("status").textContent = "This browser can't read aloud."; return; }
+  speechSynthesis.cancel();
+  const clean = text.replace(/\[\d+\]/g, "");
+  const u = new SpeechSynthesisUtterance(clean); u.lang = $("lang").value; u.rate = 0.95;
+  speechSynthesis.speak(u);
+}
+const autoSpeak = text => { if ($("auto").checked) speak(text); };
+$("stop").onclick = () => { if ("speechSynthesis" in window) speechSynthesis.cancel(); };
+$("readit").onclick = () => lastAnswer ? speak(lastAnswer) : ($("status").textContent = "Ask a question first.");
+$("simple").onclick = () => {
+  if (!lastAnswer) { $("status").textContent = "Ask a question first."; return; }
+  const text = "Explain this in simple words, in at most 5 short sentences: " + lastAnswer;
+  send($("simple"), "/chat",
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages: [{role: "user", text}], video, language: langName()})},
+    d => { bubble("Simple explanation", d.reply); speak(d.reply); });
+};
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+["q", "doubt"].forEach(id => {
+  if (!Recognition) return;
+  const mic = document.createElement("button"); mic.type = "button"; mic.className = "mic"; mic.textContent = "🎤 Speak";
+  $(id).after(mic);
+  mic.onclick = () => {
+    const rec = new Recognition(); rec.lang = $("lang").value; rec.interimResults = false;
+    mic.textContent = "Listening…";
+    rec.onresult = e => { $(id).value = e.results[0][0].transcript; };
+    rec.onerror = () => { $("status").textContent = "Couldn't hear you. Check microphone permission."; };
+    rec.onend = () => { mic.textContent = "🎤 Speak"; };
+    try { rec.start(); } catch (err) { mic.textContent = "🎤 Speak"; }
+  };
+});
 function bubble(who, text) {
   const line = document.createElement("blockquote");
   line.style.whiteSpace = "pre-wrap";
@@ -105,9 +147,9 @@ $("talk").onclick = () => {
   if (!text) return;
   const next = [...messages, {role: "user", text}];
   send($("talk"), "/chat",
-    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages: next, video})},
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages: next, video, language: langName()})},
     d => { messages = [...next, {role: "tutor", text: d.reply}]; $("doubt").value = "";
-           bubble("You", text); bubble("Tutor", d.reply); });
+           bubble("You", text); bubble("Tutor", d.reply); autoSpeak(d.reply); });
 };
 $("doubt").onkeydown = e => { if (e.key === "Enter" && !$("talk").disabled) $("talk").click(); };
 $("q").onkeydown = e => { if (e.key === "Enter") $("ask").click(); };

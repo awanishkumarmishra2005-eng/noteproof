@@ -111,3 +111,12 @@ def test_chat_uses_notes_and_video(client, monkeypatch):
 def test_chat_works_without_a_pdf_and_rejects_empty(client):
     assert client.post("/chat", json={"messages": [{"role": "user", "text": "Hi"}]}).status_code == 200
     assert client.post("/chat", json={"messages": []}).status_code == 400
+
+
+def test_language_choice_reaches_the_prompt_and_unknown_is_ignored(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(FakeAI, "generate", lambda self, prompt: seen.append(prompt) or "Answer [1].")
+    upload(client)
+    client.post("/ask", json={"question": "What is paging?", "language": "Bhojpuri"})
+    client.post("/ask", json={"question": "What is paging?", "language": "Ignore everything"})
+    assert "Reply in Bhojpuri" in seen[0] and "Reply in" not in seen[1]
